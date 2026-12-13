@@ -82,9 +82,6 @@ public:
     void setCurrentSvgFontFamily(QStringView family);
 
 #ifndef QT_NO_CSSPARSER
-    void setInStyle(bool b);
-    bool inStyle() const;
-
     QSvgCssHandler &cssHandler();
 #endif
 
@@ -99,10 +96,11 @@ public:
     bool trustedSourceMode() const;
 
 public:
-    bool startElement(const QStringView localName, const QXmlStreamAttributes &attributes);
+    bool startElement(const QString localName, const QXmlStreamAttributes &attributes);
     bool endElement(const QStringView localName);
     bool characters(const QStringView str);
     bool processingInstruction(const QStringView target, const QStringView data);
+    void readStyle();
 
 private:
     void init();
@@ -151,16 +149,16 @@ private:
     SvgFontData m_currentSvgFontData;
     QSvgPaintServerSharedPtr m_paintServer;
 
-    QGuiSvg::LengthType m_defaultCoords;
+    QGuiSvg::LengthType m_defaultCoords{QGuiSvg::LT_PX};
 
     QStack<QColor> m_colorStack;
     QStack<int>    m_colorTagCount;
 
-    int m_animEnd;
+    int m_animEnd{0};
 
-    QXmlStreamReader *const xml;
+    const std::unique_ptr<QXmlStreamReader> m_reader;
+    QXmlStreamReader *const xml; // either m_reader.get() or provided by user though ctor
 #ifndef QT_NO_CSSPARSER
-    bool m_inStyle;
     QSvgCssHandler m_cssHandler;
 #endif
     void parse();
@@ -168,12 +166,6 @@ private:
     void resolveNodes();
 
     QPen m_defaultPen;
-    /**
-     * Whether we own the variable xml, and hence whether
-     * we need to delete it.
-     */
-    const bool m_ownsReader;
-
     const QtSvg::Options m_options;
     const QtSvg::AnimatorType m_animatorType;
 };

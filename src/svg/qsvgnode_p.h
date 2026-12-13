@@ -110,10 +110,6 @@ public:
     void revertAnimatedStyle(QPainter *p, QSvgExtraStates &states) const;
     QSvgStyleProperty *styleProperty(QSvgStyleProperty::Type type) const;
 
-    // This is slow. Avoid use by all means.
-    // TODO: Remove when qtdeclarative stopped using it.
-    QSvgDocument *document() const;
-
     virtual Type type() const = 0;
     QLatin1StringView typeName() const;
     virtual QRectF internalFastBounds(QPainter *p, QSvgExtraStates &states) const;
@@ -210,8 +206,8 @@ private:
     QString m_markerEndId;
 
     mutable QRectF m_cachedBounds;
-    DisplayMode    m_displayMode;
-    bool           m_visible;
+    DisplayMode    m_displayMode{DisplayMode::BlockMode};
+    bool           m_visible{true};
 
     friend class QSvgDocument;
 

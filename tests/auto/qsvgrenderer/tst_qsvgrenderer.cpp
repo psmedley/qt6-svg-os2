@@ -19,6 +19,7 @@
 #include <QRectF>
 #include <QTimer>
 #include <QXmlStreamReader>
+#include <QImageReader>
 
 using namespace Qt::Literals::StringLiterals;
 
@@ -97,6 +98,8 @@ private slots:
     void testFeMerge();
     void testFeComposite();
     void testFeGaussian();
+    void testFeGaussianBigDimensions_data();
+    void testFeGaussianBigDimensions();
     void testFeBlend();
 
     void testOption_data();
@@ -1885,6 +1888,16 @@ void tst_QSvgRenderer::ossFuzzRender_data()
                      </defs>
                      <rect width="2" height="2" mask="url(#mask)"/>
                    </svg>)-"_ba;
+    // Nodes that requires group opacity rendering hit int overflow in debug
+    // build and UB in release build when QRectF is converted to QRect
+    // a minimal test case from QTBUG-149633
+    QTest::newRow("group-opacity-huge-bounding-box")
+            << R"-(<svg viewBox="0 0 100 100")>
+                      <g opacity="0.5" transform="scale(1e9)">
+                       <rect width="10" height="10"/>
+                       <rect x="20" width="10" height="10"/>
+                      </g>
+                    </svg>)-"_ba;
 }
 
 void tst_QSvgRenderer::ossFuzzRender()
@@ -1924,6 +1937,11 @@ void tst_QSvgRenderer::ossFuzzLoad_data()
     // resulted in signed integer overflow, reported when configured with "-sanitize undefined"
     QTest::newRow("extreme-font-weights") // id=510580899
             << R"(<svg><style>*{font-weight:2147483647}<g>*{font-weight:1}<g><symbol>)"_ba;
+    // resulted in failed assert when assigning to int in qCeil()
+    QTest::newRow("excessive-pattern-size") // id=553133837
+            << R"-(<svg><pattern height="2" width="7149" id="c"/><path d="l496795-" stroke="url(#c)"/></svg>)-"_ba;
+    QTest::newRow("excessive-pattern-size-oom") // found by local fuzzing after partially fixing 553133837
+            << R"-(<svg><pattern height="2" width="7149" id="c"/><path d="t3 633333" stroke="url(#c)"/></svg>)-"_ba;
 }
 
 void tst_QSvgRenderer::ossFuzzLoad()
@@ -2479,6 +2497,50 @@ void tst_QSvgRenderer::testFeGaussian()
     QCOMPARE_GE(qGray(image.pixel(QPoint(10, 25))), 100);
     QCOMPARE_LE(qGray(image.pixel(QPoint(25, 25))), 10);
 
+}
+
+void tst_QSvgRenderer::testFeGaussianBigDimensions_data()
+{
+    QTest::addColumn<int>("allocationLimit");
+
+    QTest::newRow("1MB") << 1;
+    QTest::newRow("2MB") << 2;
+    QTest::newRow("4MB") << 4;
+    QTest::newRow("8MB") << 8;
+}
+
+void tst_QSvgRenderer::testFeGaussianBigDimensions()
+{
+    QFETCH(const int, allocationLimit);
+
+    // At 512 by 512, the buffer's size is 8MiB, because the buffer uses
+    // 32 bytes per pixel for intermediate calculations.
+    // The test is expected to log a warning when the allocation limit is below 8MB.
+    QByteArray svgDoc(R"-(<svg width="50" height="50">
+                         <defs>
+                         <filter id="f" filterUnits="userSpaceOnUse" x="0" y="0"
+                          width="512" height="512">
+                         <feGaussianBlur stdDeviation="1"/>
+                         </filter>
+                         </defs>
+                         <rect x="10" y="10" width="10" height="10" fill="blue" filter="url(#f)"/>
+                         </svg>)-");
+
+    QImageReader::setAllocationLimit(allocationLimit);
+    if (allocationLimit < 8) { // adjust limit when filter's actual memory consumption changes
+        QTest::ignoreMessage(QtWarningMsg,
+                             "\"The requested filter buffer is too big, ignoring\"");
+    }
+
+    QSvgRenderer renderer(svgDoc);
+    QVERIFY(renderer.isValid());
+    QImage image(50, 50, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::white);
+
+    QPainter p;
+    p.begin(&image);
+    renderer.render(&p);
+    p.end();
 }
 
 void tst_QSvgRenderer::testFeBlend()

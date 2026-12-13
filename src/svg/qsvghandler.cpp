@@ -956,7 +956,7 @@ static std::optional<QFont::Style> parseFontStyle(QStringView s)
     return std::nullopt; // incl. empty and tokens::inherit
 }
 
-static std::optional<qreal> parseFontSize(QStringView s)
+static std::optional<qreal> parseFontSize(QStringView s, bool tiny12FeaturesOnly)
 {
     // https://www.w3.org/TR/2018/REC-css-fonts-3-20180920/#font-size-prop
     //   Value:           <absolute-size> | <relative-size> | <length-percentage>
@@ -975,7 +975,7 @@ static std::optional<qreal> parseFontSize(QStringView s)
     case FontSizeValue: {
         QGuiSvg::LengthType type;
         bool ok = false;
-        qreal fs = QGuiSvg::parseLength(s, &type, &ok);
+        qreal fs = QGuiSvg::parseLength(s, &type, &ok, tiny12FeaturesOnly);
         if (!ok)
             return std::nullopt;
         fs = QGuiSvg::convertToPixels(fs, true, type);
@@ -1073,9 +1073,10 @@ static std::optional<Qt::Alignment> parseTextAnchor(QStringView s)
 
 static void parseFont(QSvgNode *node,
                       const QSvgAttributes &attributes,
-                      QSvgHandler *)
+                      QSvgHandler *handler)
 {
-    auto parsedFontSize = parseFontSize(attributes.fontSize);
+    auto parsedFontSize = parseFontSize(attributes.fontSize,
+                                        handler->options().testFlag(QtSvg::Tiny12FeaturesOnly));
     auto parsedFontStyle = parseFontStyle(attributes.fontStyle);
     auto parsedFontWeight = parseFontWeight(attributes.fontWeight);
     auto parsedFontVariant = parseFontVariant(attributes);
@@ -1168,11 +1169,10 @@ static int parseClockValue(QStringView str, bool *ok)
 #ifndef QT_NO_CSSPARSER
 
 static void parseCssAnimations(QSvgNode *node,
-                               const QXmlStreamAttributes &attributes,
+                               const QSvgCssProperties &properties,
                                QSvgHandler *handler)
 {
-    QSvgCssProperties cssAnimProps(attributes);
-    QList<QSvgAnimationProperty> parsedProperties = cssAnimProps.animations();
+    QList<QSvgAnimationProperty> parsedProperties = properties.animations();
 
     for (auto &property : parsedProperties) {
         QSvgCssAnimation *anim = handler->cssHandler().createAnimation(property.name);
@@ -1191,10 +1191,9 @@ static void parseCssAnimations(QSvgNode *node,
 }
 
 static void parseOffsetPath(QSvgNode *node,
-                            const QXmlStreamAttributes &attributes)
+                            const QSvgCssProperties &properties)
 {
-    QSvgCssProperties cssProperties(attributes);
-    QSvgOffsetProperty offset = cssProperties.offset();
+    QSvgOffsetProperty offset = properties.offset();
 
     if (!offset.path)
         return;
@@ -1486,9 +1485,10 @@ static bool parseStyle(QSvgNode *node,
         handler->cssHandler().parseCSStoXMLAttrs(style.toString(), cssAttributes);
     svgAttributes.setAttributes(cssAttributes, handler);
 
-    parseOffsetPath(node, cssAttributes);
+    QSvgCssProperties cssProperties(cssAttributes);
+    parseOffsetPath(node, cssProperties);
     if (!handler->options().testFlag(QtSvg::DisableCSSAnimations))
-        parseCssAnimations(node, cssAttributes, handler);
+        parseCssAnimations(node, cssProperties, handler);
 #endif
 
     parseColor(node, svgAttributes, handler);
@@ -2151,6 +2151,7 @@ static QSvgNode *createMaskNode(QSvgNode *parent,
                           const QXmlStreamAttributes &attributes,
                           QSvgHandler *handler)
 {
+    constexpr bool tiny12FeaturesOnly = false;
     const QStringView x      = attributes.value(QLatin1String("x"));
     const QStringView y      = attributes.value(QLatin1String("y"));
     const QStringView width  = attributes.value(QLatin1String("width"));
@@ -2171,7 +2172,7 @@ static QSvgNode *createMaskNode(QSvgNode *parent,
     QtSvg::UnitTypes nmUy = nmU;
     QtSvg::UnitTypes nmUw = nmU;
     QtSvg::UnitTypes nmUh = nmU;
-    qreal nx = QGuiSvg::parseLength(x, &type, &ok);
+    qreal nx = QGuiSvg::parseLength(x, &type, &ok, tiny12FeaturesOnly);
     nx = QGuiSvg::convertToPixels(nx, true, type);
     if (x.isEmpty() || !ok) {
         nx = -0.1;
@@ -2182,7 +2183,7 @@ static QSvgNode *createMaskNode(QSvgNode *parent,
         nx = nx / 100.;
     }
 
-    qreal ny = QGuiSvg::parseLength(y, &type, &ok);
+    qreal ny = QGuiSvg::parseLength(y, &type, &ok, tiny12FeaturesOnly);
     ny = QGuiSvg::convertToPixels(ny, true, type);
     if (y.isEmpty() || !ok) {
         ny = -0.1;
@@ -2193,7 +2194,7 @@ static QSvgNode *createMaskNode(QSvgNode *parent,
         ny = ny / 100.;
     }
 
-    qreal nwidth = QGuiSvg::parseLength(width, &type, &ok);
+    qreal nwidth = QGuiSvg::parseLength(width, &type, &ok, tiny12FeaturesOnly);
     nwidth = QGuiSvg::convertToPixels(nwidth, true, type);
     if (width.isEmpty() || !ok) {
         nwidth = 1.2;
@@ -2204,7 +2205,7 @@ static QSvgNode *createMaskNode(QSvgNode *parent,
         nwidth = nwidth / 100.;
     }
 
-    qreal nheight = QGuiSvg::parseLength(height, &type, &ok);
+    qreal nheight = QGuiSvg::parseLength(height, &type, &ok, tiny12FeaturesOnly);
     nheight = QGuiSvg::convertToPixels(nheight, true, type);
     if (height.isEmpty() || !ok) {
         nheight = 1.2;
@@ -3067,14 +3068,10 @@ static bool parseStyleNode(QSvgNode *parent,
                            QSvgHandler *handler)
 {
     Q_UNUSED(parent);
-#ifdef QT_NO_CSSPARSER
-    Q_UNUSED(attributes);
-    Q_UNUSED(handler);
-#else
+
     const QStringView type = attributes.value(QLatin1String("type"));
     if (type.compare(QLatin1String("text/css"), Qt::CaseInsensitive) == 0 || type.isNull())
-        handler->setInStyle(true);
-#endif
+        handler->readStyle();
 
     return true;
 }
@@ -3600,8 +3597,8 @@ static PaintServerParseMethod findPaintServerUtilFactoryMethod(const QStringView
 
 QSvgHandler::QSvgHandler(QIODevice *device, QtSvg::Options options,
                          QtSvg::AnimatorType type)
-    : xml(new QXmlStreamReader(device))
-    , m_ownsReader(true)
+    : m_reader{std::make_unique<QXmlStreamReader>(device)}
+    , xml{m_reader.get()}
     , m_options(options)
     , m_animatorType(type)
 {
@@ -3610,8 +3607,8 @@ QSvgHandler::QSvgHandler(QIODevice *device, QtSvg::Options options,
 
 QSvgHandler::QSvgHandler(const QByteArray &data, QtSvg::Options options,
                          QtSvg::AnimatorType type)
-    : xml(new QXmlStreamReader(data))
-    , m_ownsReader(true)
+    : m_reader{std::make_unique<QXmlStreamReader>(data)}
+    , xml{m_reader.get()}
     , m_options(options)
     , m_animatorType(type)
 {
@@ -3620,8 +3617,8 @@ QSvgHandler::QSvgHandler(const QByteArray &data, QtSvg::Options options,
 
 QSvgHandler::QSvgHandler(QXmlStreamReader *const reader, QtSvg::Options options,
                          QtSvg::AnimatorType type)
-    : xml(reader)
-    , m_ownsReader(false)
+    : m_reader(nullptr) // we don't own it
+    , xml(reader)
     , m_options(options)
     , m_animatorType(type)
 {
@@ -3630,8 +3627,6 @@ QSvgHandler::QSvgHandler(QXmlStreamReader *const reader, QtSvg::Options options,
 
 void QSvgHandler::init()
 {
-    m_animEnd = 0;
-    m_defaultCoords = QGuiSvg::LT_PX;
     m_defaultPen = QPen(Qt::black, 1, Qt::SolidLine, Qt::FlatCap, Qt::SvgMiterJoin);
     m_defaultPen.setMiterLimit(4);
     parse();
@@ -3755,9 +3750,6 @@ static const int unfinishedElementsLimit = 2048;
 void QSvgHandler::parse()
 {
     xml->setNamespaceProcessing(false);
-#ifndef QT_NO_CSSPARSER
-    m_inStyle = false;
-#endif
     bool done = false;
     int remainingUnfinishedElements = unfinishedElementsLimit;
     while (!xml->atEnd() && !done) {
@@ -3771,7 +3763,8 @@ void QSvgHandler::parse()
             // namespaceUri is empty. The only possible strategy at
             // this point is to do what everyone else seems to do and
             // ignore the reported namespaceUri completely.
-            if (remainingUnfinishedElements && startElement(xml->name(), xml->attributes())) {
+            if (remainingUnfinishedElements && startElement(xml->name().toString(),
+                                                            xml->attributes())) {
                 --remainingUnfinishedElements;
             } else {
                 m_doc.reset();
@@ -3802,8 +3795,7 @@ void QSvgHandler::parse()
         m_doc.reset();
 }
 
-bool QSvgHandler::startElement(const QStringView localName,
-                               const QXmlStreamAttributes &attributes)
+bool QSvgHandler::startElement(const QString localName, const QXmlStreamAttributes &attributes)
 {
     QSvgNode *node = nullptr;
 
@@ -3966,8 +3958,12 @@ bool QSvgHandler::startElement(const QStringView localName,
         }
     } else if (ParseMethod method = findUtilFactory(localName, options())) {
         Q_ASSERT(!m_nodes.isEmpty());
-        if (!method(m_nodes.top(), attributes, this))
+        if (method(m_nodes.top(), attributes, this)) {
+            if (method == parseStyleNode)
+                return true;
+        } else {
             qCWarning(lcSvgHandler, "%s", msgProblemParsing(localName, xml).constData());
+        }
     } else if (FontFactoryMethod method = findFontFactoryMethod(localName)) {
         QSvgFontPtr font = method(attributes, this);
         if (font) {
@@ -4025,13 +4021,6 @@ bool QSvgHandler::endElement(const QStringView localName)
 
     if (node == Unknown)
         return false;
-
-#ifdef QT_NO_CSSPARSER
-    Q_UNUSED(localName);
-#else
-    if (m_inStyle && localName == QLatin1String("style"))
-        m_inStyle = false;
-#endif
 
     if (node == Graphics)
         m_nodes.pop();
@@ -4125,12 +4114,6 @@ void QSvgHandler::resolveNodes()
 
 bool QSvgHandler::characters(const QStringView str)
 {
-#ifndef QT_NO_CSSPARSER
-    if (m_inStyle) {
-        m_cssHandler.parseStyleSheet(str);
-        return true;
-    }
-#endif
     if (m_skipNodes.isEmpty() || m_skipNodes.top() == Unknown || m_nodes.isEmpty())
         return true;
 
@@ -4212,16 +4195,6 @@ void QSvgHandler::setCurrentSvgFontFamily(QStringView family)
 
 #ifndef QT_NO_CSSPARSER
 
-void QSvgHandler::setInStyle(bool b)
-{
-    m_inStyle = b;
-}
-
-bool QSvgHandler::inStyle() const
-{
-    return m_inStyle;
-}
-
 QSvgCssHandler &QSvgHandler::cssHandler()
 {
     return m_cssHandler;
@@ -4272,6 +4245,16 @@ bool QSvgHandler::processingInstruction(const QStringView target, const QStringV
     return true;
 }
 
+void QSvgHandler::readStyle()
+{
+#ifndef QT_NO_CSSPARSER
+    QString css = xml->readElementText();
+    m_cssHandler.parseStyleSheet(css);
+#else
+    xml->skipCurrentElement();
+#endif
+}
+
 void QSvgHandler::setAnimPeriod(int start, int end)
 {
     Q_UNUSED(start);
@@ -4284,9 +4267,6 @@ int QSvgHandler::animationDuration() const
 }
 
 QSvgHandler::~QSvgHandler()
-{
-    if(m_ownsReader)
-        delete xml;
-}
+    = default;
 
 QT_END_NAMESPACE
